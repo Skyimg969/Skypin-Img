@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,8 +33,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -83,6 +82,23 @@ private val PARTITIONS = listOf("boot", "init_boot", "vendor_boot")
 /** Green for OKAY and connected lines, the same as the approved mockup. */
 private val SuccessGreen = Color(0xFF2E7D32)
 
+/** Neutral colors from the approved mockup: black, grey and white, instead of the default purple. */
+private val SkyImgColors = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFEFEFEF),
+    onSurfaceVariant = Color(0xFF666666),
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White,
+    outline = Color(0xFFBDBDBD),
+    outlineVariant = Color(0xFFE0E0E0),
+    error = Color(0xFFB3261E)
+)
+
 /** Screens of the FLASH FILE IMG flow. */
 private sealed interface Screen {
     data object FileAccess : Screen
@@ -98,7 +114,7 @@ private enum class DeviceStatus { Searching, AwaitingPermission, PermissionDenie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkyImgApp() {
-    MaterialTheme {
+    MaterialTheme(colorScheme = SkyImgColors) {
         var screen by remember {
             mutableStateOf<Screen>(if (hasAllFilesAccess()) Screen.Partition else Screen.FileAccess)
         }
@@ -187,21 +203,28 @@ fun SkyImgApp() {
                             .fillMaxWidth()
                             .height(56.dp),
                         placeholder = { Text("Type the partition name") },
+                        shape = RoundedCornerShape(12.dp),
                         singleLine = true
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val typed = partitionName.trim()
-                        showOtherDialog = false
-                        // An empty name keeps the partition menu open, as in Sky Flasher.
-                        if (typed.isNotEmpty()) screen = Screen.Files
-                    }) {
+                    OutlinedButton(
+                        shape = RoundedCornerShape(12.dp),
+                        onClick = {
+                            val typed = partitionName.trim()
+                            showOtherDialog = false
+                            // An empty name keeps the partition menu open.
+                            if (typed.isNotEmpty()) screen = Screen.Files
+                        }
+                    ) {
                         Text("OK")
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showOtherDialog = false }) {
+                    OutlinedButton(
+                        shape = RoundedCornerShape(12.dp),
+                        onClick = { showOtherDialog = false }
+                    ) {
                         Text("Cancel")
                     }
                 }
@@ -230,7 +253,7 @@ private fun FileAccessScreen(
             )
         } else {
             Text(
-                text = "Sky Img finds .img files in your phone storage, the same way Sky Flasher does.",
+                text = "Sky Img finds .img files in your phone storage.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -242,11 +265,12 @@ private fun FileAccessScreen(
             StepRow(number = 3, text = "Come back to the app.")
         }
         Spacer(modifier = Modifier.height(24.dp))
-        Button(
+        OutlinedButton(
             onClick = onOpenSettings,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 52.dp)
         ) {
             Text("Open settings")
         }
@@ -455,7 +479,13 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
                         color = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Button(onClick = { attempt++ }) {
+                    OutlinedButton(
+                        onClick = { attempt++ },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                    ) {
                         Text("Try again")
                     }
                 }
@@ -547,6 +577,7 @@ private fun ListRow(label: String, detail: String? = null, onClick: () -> Unit) 
 private fun BackButton(onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp)
