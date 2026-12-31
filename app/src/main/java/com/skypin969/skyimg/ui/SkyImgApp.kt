@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,12 +18,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,11 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.skypin969.skyimg.R
 import com.skypin969.skyimg.fastboot.FastbootAction
 import com.skypin969.skyimg.fastboot.FastbootLink
 import com.skypin969.skyimg.fastboot.USB_PERMISSION_ACTION
@@ -158,11 +168,20 @@ fun SkyImgApp() {
             var partitionName by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { showOtherDialog = false },
-                title = { Text("Partition name") },
+                title = {
+                    Text(
+                        text = "Partition name",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
                 text = {
                     OutlinedTextField(
                         value = partitionName,
                         onValueChange = { partitionName = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        placeholder = { Text("Type the partition name") },
                         singleLine = true
                     )
                 },
@@ -192,12 +211,12 @@ private fun FileAccessScreen(
     refused: Boolean,
     onOpenSettings: () -> Unit
 ) {
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp)) {
         Text(
             text = "File access needed",
             style = MaterialTheme.typography.titleLarge
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         if (refused) {
             Text(
                 text = "Permission is still off, so Sky Img cannot find .img files yet.",
@@ -206,27 +225,57 @@ private fun FileAccessScreen(
             )
         } else {
             Text(
-                text = "Sky Img finds .img files in your phone storage, the same way Sky Flasher does. Android needs your permission first.",
+                text = "Sky Img finds .img files in your phone storage, the same way Sky Flasher does.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Tap Open settings, turn on Allow access to all files for Sky Img, then come back to the app.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Spacer(modifier = Modifier.height(20.dp))
+            StepRow(number = 1, text = "Tap Open settings.")
+            Spacer(modifier = Modifier.height(12.dp))
+            StepRow(number = 2, text = "Turn on Allow access to all files for Sky Img.")
+            Spacer(modifier = Modifier.height(12.dp))
+            StepRow(number = 3, text = "Come back to the app.")
         }
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
         Button(
             onClick = onOpenSettings,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 48.dp)
         ) {
             Text("Open settings")
         }
     }
+}
+
+@Composable
+private fun StepRow(number: Int, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(text = text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp)
+    )
 }
 
 @Composable
@@ -238,15 +287,16 @@ private fun PartitionScreen(
     onBack: () -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        SectionLabel("Partition")
         PARTITIONS.forEach { name ->
-            MenuRow(label = name) { onPartition(name) }
+            ListRow(label = name) { onPartition(name) }
         }
-        MenuRow(label = "Other partition", onClick = onOtherPartition)
-        Spacer(modifier = Modifier.height(12.dp))
-        MenuRow(label = "Switch to slot a") { onSlotAction(FastbootAction.SetSlot("a")) }
-        MenuRow(label = "Switch to slot b") { onSlotAction(FastbootAction.SetSlot("b")) }
-        MenuRow(label = "Check current slot") { onSlotAction(FastbootAction.CheckSlot) }
-        Spacer(modifier = Modifier.height(12.dp))
+        ListRow(label = "Other partition", onClick = onOtherPartition)
+        SectionLabel("Slot")
+        ListRow(label = "Switch to slot a") { onSlotAction(FastbootAction.SetSlot("a")) }
+        ListRow(label = "Switch to slot b") { onSlotAction(FastbootAction.SetSlot("b")) }
+        ListRow(label = "Check current slot") { onSlotAction(FastbootAction.CheckSlot) }
+        Spacer(modifier = Modifier.height(16.dp))
         BackButton(onClick = onBack)
     }
 }
@@ -262,21 +312,38 @@ private fun FilesScreen(
     Column(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (imageFiles.isEmpty()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "No .img files found",
-                        style = MaterialTheme.typography.bodyLarge
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_folder),
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
+                        text = "No .img files found",
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
                         text = "Please download or transfer an image there.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             } else {
+                SectionLabel(
+                    if (imageFiles.size == 1) "1 .img file found" else "${imageFiles.size} .img files found"
+                )
                 imageFiles.forEach { file ->
-                    MenuRow(label = file.name, detail = file.folder) { onFile(file) }
+                    ListRow(label = file.name, detail = file.folder) { onFile(file) }
                 }
             }
         }
@@ -383,7 +450,7 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
                         color = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = { attempt++ }) {
+                    Button(onClick = { attempt++ }) {
                         Text("Try again")
                     }
                 }
@@ -395,17 +462,24 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
             }
             if (output.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
-                output.forEach { line ->
-                    Text(
-                        text = line,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when {
-                            line.startsWith("OKAY") -> SuccessGreen
-                            line.startsWith("FAILED") -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurface
-                        }
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                ) {
+                    output.forEach { line ->
+                        Text(
+                            text = line,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                line.startsWith("OKAY") -> SuccessGreen
+                                line.startsWith("FAILED") -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -422,23 +496,25 @@ private fun AfterFlashScreen(
     onBack: () -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        MenuRow(label = "Flash another file", onClick = onFlashAnother)
-        MenuRow(label = "Reboot device", onClick = onReboot)
-        MenuRow(label = "Reboot to bootloader", onClick = onRebootBootloader)
+        SectionLabel("Next")
+        ListRow(label = "Flash another file", onClick = onFlashAnother)
+        ListRow(label = "Reboot device", onClick = onReboot)
+        ListRow(label = "Reboot to bootloader", onClick = onRebootBootloader)
         Spacer(modifier = Modifier.weight(1f))
         BackButton(onClick = onBack)
     }
 }
 
+/** Row used by every menu list: taller, with an inset divider. */
 @Composable
-private fun MenuRow(label: String, detail: String? = null, onClick: () -> Unit) {
+private fun ListRow(label: String, detail: String? = null, onClick: () -> Unit) {
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
+                .heightIn(min = 56.dp)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -447,7 +523,7 @@ private fun MenuRow(label: String, detail: String? = null, onClick: () -> Unit) 
                 if (detail != null) {
                     Text(
                         text = detail,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -458,7 +534,7 @@ private fun MenuRow(label: String, detail: String? = null, onClick: () -> Unit) 
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        HorizontalDivider()
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
     }
 }
 
