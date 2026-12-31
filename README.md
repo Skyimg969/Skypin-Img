@@ -6,7 +6,7 @@ Sky Img is the Android version of the FLASH FILE IMG menu in [Sky Flasher](https
 
 ## Status
 
-Work in progress. The current stage has the main screen only. USB detection, flashing, and the menu after a flash are added in later stages.
+Work in progress. The screens of the FLASH FILE IMG flow are in place: the partition menu with slot options, the file list, the fastboot prompt, the log, and the menu after a flash. USB detection, fastboot commands, and file search are not connected yet. The file list stays empty, and the device steps wait until those parts are added.
 
 ## Open in Android Studio
 
