@@ -1,6 +1,11 @@
 package com.skypin969.skyimg.ui
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,40 +31,58 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.skypin969.skyimg.fastboot.FastbootAction
+import com.skypin969.skyimg.fastboot.FastbootLink
+import com.skypin969.skyimg.fastboot.USB_PERMISSION_ACTION
+import com.skypin969.skyimg.fastboot.command
+import com.skypin969.skyimg.fastboot.findFastbootDevice
+import com.skypin969.skyimg.fastboot.requestUsbPermission
 import com.skypin969.skyimg.storage.ImageFile
 import com.skypin969.skyimg.storage.allFilesAccessIntent
 import com.skypin969.skyimg.storage.findImages
 import com.skypin969.skyimg.storage.hasAllFilesAccess
 import com.skypin969.skyimg.storage.sharedStorageRoot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /** Partitions offered by FLASH FILE IMG in Sky Flasher, in the same order. */
 private val PARTITIONS = listOf("boot", "init_boot", "vendor_boot")
 
-/**
- * Screens of the FLASH FILE IMG flow.
- * USB detection and fastboot commands are not connected yet,
- * so the device steps wait.
- */
+/** Green for OKAY and connected lines, the same as the approved mockup. */
+private val SuccessGreen = Color(0xFF2E7D32)
+
+/** Screens of the FLASH FILE IMG flow. */
 private sealed interface Screen {
     data object FileAccess : Screen
     data object Partition : Screen
     data object Files : Screen
-    data object WaitFastboot : Screen
-    data class Log(val lines: List<String>) : Screen
+    data class WaitFastboot(val action: FastbootAction) : Screen
     data object AfterFlash : Screen
 }
+
+/** Where the device step is, as shown under the title. */
+private enum class DeviceStatus { Searching, AwaitingPermission, PermissionDenied, Connected }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,28 +131,24 @@ fun SkyImgApp() {
                     modifier = modifier,
                     onPartition = { screen = Screen.Files },
                     onOtherPartition = { showOtherDialog = true },
-                    onSlotAction = { screen = Screen.WaitFastboot },
+                    onSlotAction = { action -> screen = Screen.WaitFastboot(action) },
                     onBack = { activity?.finish() }
                 )
                 Screen.Files -> FilesScreen(
                     modifier = modifier,
-                    onFile = { screen = Screen.WaitFastboot },
+                    onFile = { screen = Screen.WaitFastboot(FastbootAction.Detect) },
                     onBack = { screen = Screen.Partition }
                 )
-                Screen.WaitFastboot -> WaitFastbootScreen(
+                is Screen.WaitFastboot -> WaitFastbootScreen(
                     modifier = modifier,
-                    onBack = { screen = Screen.Partition }
-                )
-                is Screen.Log -> LogScreen(
-                    modifier = modifier,
-                    lines = current.lines,
+                    action = current.action,
                     onBack = { screen = Screen.Partition }
                 )
                 Screen.AfterFlash -> AfterFlashScreen(
                     modifier = modifier,
                     onFlashAnother = { screen = Screen.Partition },
-                    onReboot = { screen = Screen.WaitFastboot },
-                    onRebootBootloader = { screen = Screen.WaitFastboot },
+                    onReboot = { screen = Screen.WaitFastboot(FastbootAction.Reboot) },
+                    onRebootBootloader = { screen = Screen.WaitFastboot(FastbootAction.RebootBootloader) },
                     onBack = { screen = Screen.Partition }
                 )
             }
@@ -215,7 +234,7 @@ private fun PartitionScreen(
     modifier: Modifier,
     onPartition: (String) -> Unit,
     onOtherPartition: () -> Unit,
-    onSlotAction: () -> Unit,
+    onSlotAction: (FastbootAction) -> Unit,
     onBack: () -> Unit
 ) {
     Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -224,9 +243,9 @@ private fun PartitionScreen(
         }
         MenuRow(label = "Other partition", onClick = onOtherPartition)
         Spacer(modifier = Modifier.height(12.dp))
-        MenuRow(label = "Switch to slot a", onClick = onSlotAction)
-        MenuRow(label = "Switch to slot b", onClick = onSlotAction)
-        MenuRow(label = "Check current slot", onClick = onSlotAction)
+        MenuRow(label = "Switch to slot a") { onSlotAction(FastbootAction.SetSlot("a")) }
+        MenuRow(label = "Switch to slot b") { onSlotAction(FastbootAction.SetSlot("b")) }
+        MenuRow(label = "Check current slot") { onSlotAction(FastbootAction.CheckSlot) }
         Spacer(modifier = Modifier.height(12.dp))
         BackButton(onClick = onBack)
     }
@@ -266,20 +285,73 @@ private fun FilesScreen(
 }
 
 @Composable
-private fun WaitFastbootScreen(modifier: Modifier, onBack: () -> Unit) {
-    Column(modifier = modifier.fillMaxSize()) {
-        Text(
-            text = "Ensure you're in Fastboot mode",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(16.dp)
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        BackButton(onClick = onBack)
-    }
-}
+private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val usb = remember { context.getSystemService(Context.USB_SERVICE) as UsbManager }
+    var status by remember { mutableStateOf(DeviceStatus.Searching) }
+    var output by remember { mutableStateOf<List<String>>(emptyList()) }
+    var permissionAnswer by remember { mutableStateOf<Boolean?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
 
-@Composable
-private fun LogScreen(modifier: Modifier, lines: List<String>, onBack: () -> Unit) {
+    // Android sends the answer to the USB permission request as a broadcast.
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                permissionAnswer = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(USB_PERMISSION_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // Looks for the phone every half second, as Sky Flasher does, then runs the action once.
+    LaunchedEffect(action, attempt) {
+        output = emptyList()
+        permissionAnswer = null
+        while (true) {
+            val device = findFastbootDevice(usb)
+            if (device == null) {
+                status = DeviceStatus.Searching
+                delay(500)
+                continue
+            }
+            if (!usb.hasPermission(device)) {
+                status = DeviceStatus.AwaitingPermission
+                permissionAnswer = null
+                requestUsbPermission(context, usb, device)
+                val granted = snapshotFlow { permissionAnswer }.filterNotNull().first()
+                if (!granted) {
+                    status = DeviceStatus.PermissionDenied
+                    awaitCancellation()
+                }
+                continue
+            }
+            val link = withContext(Dispatchers.IO) { FastbootLink.open(usb, device) }
+            if (link == null) {
+                status = DeviceStatus.Searching
+                delay(500)
+                continue
+            }
+            status = DeviceStatus.Connected
+            val command = action.command()
+            val lines = mutableListOf<String>()
+            try {
+                withContext(Dispatchers.IO) {
+                    command?.let { c -> link.run(c) { line -> lines.add(line) } }
+                }
+            } finally {
+                link.close()
+            }
+            output = lines
+            break
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -288,12 +360,53 @@ private fun LogScreen(modifier: Modifier, lines: List<String>, onBack: () -> Uni
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            lines.forEach { line ->
-                Text(
-                    text = line,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodyMedium
+            Text(
+                text = "Ensure you're in Fastboot mode",
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            when (status) {
+                DeviceStatus.Searching -> Text(
+                    text = "device not connected...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                DeviceStatus.AwaitingPermission -> Text(
+                    text = "device found, waiting for USB permission...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DeviceStatus.PermissionDenied -> {
+                    Text(
+                        text = "USB permission denied",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = { attempt++ }) {
+                        Text("Try again")
+                    }
+                }
+                DeviceStatus.Connected -> Text(
+                    text = "device connected",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SuccessGreen
+                )
+            }
+            if (output.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                output.forEach { line ->
+                    Text(
+                        text = line,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = when {
+                            line.startsWith("OKAY") -> SuccessGreen
+                            line.startsWith("FAILED") -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
             }
         }
         BackButton(onClick = onBack)
