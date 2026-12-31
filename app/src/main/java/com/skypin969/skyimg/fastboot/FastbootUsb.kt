@@ -98,6 +98,7 @@ class FastbootLink private constructor(
      * Each reply line is passed to [onLine]. Returns true when both steps answer OKAY.
      */
     fun flash(partition: String, file: File, onLine: (String) -> Unit): Boolean {
+        val target = resolvePartition(partition, onLine) ?: return false
         val size = file.length()
         val sendStart = System.nanoTime()
         if (!send(String.format(Locale.US, "download:%08x", size))) return noResponse(onLine)
@@ -106,15 +107,36 @@ class FastbootLink private constructor(
         if (!sendFile(file)) return noResponse(onLine)
         val (sentCode, sentBody) = readFinal(FLASH_TIMEOUT_MS, onLine) ?: return noResponse(onLine)
         if (sentCode != "OKAY") return failed(onLine, sentCode, sentBody)
-        onLine("Sending '$partition' (${size / 1024} KB) OKAY [ ${secondsSince(sendStart)}s]")
+        onLine("Sending '$target' (${size / 1024} KB) OKAY [ ${secondsSince(sendStart)}s]")
 
         val writeStart = System.nanoTime()
-        if (!send("flash:$partition")) return noResponse(onLine)
+        if (!send("flash:$target")) return noResponse(onLine)
         val (writeCode, writeBody) = readFinal(FLASH_TIMEOUT_MS, onLine) ?: return noResponse(onLine)
         if (writeCode != "OKAY") return failed(onLine, writeCode, writeBody)
-        onLine("Writing '$partition' OKAY [ ${secondsSince(writeStart)}s]")
+        onLine("Writing '$target' OKAY [ ${secondsSince(writeStart)}s]")
         onLine("Finished. Total time: ${secondsSince(sendStart)}s")
         return true
+    }
+
+    /**
+     * Same as fastboot without --slot: a partition with slots (has-slot is yes) gets the active slot
+     * added to its name, so boot becomes boot_a or boot_b. Returns null when the slot cannot be read.
+     */
+    private fun resolvePartition(partition: String, onLine: (String) -> Unit): String? {
+        if (getVar("has-slot:$partition", onLine) != "yes") return partition
+        val slot = getVar("current-slot", onLine)?.removePrefix("_")?.trim()
+        if (slot.isNullOrEmpty()) {
+            onLine("FAILED (could not read current slot)")
+            return null
+        }
+        return "${partition}_$slot"
+    }
+
+    /** Runs 'getvar' and returns its value, or null when the phone does not answer OKAY. */
+    private fun getVar(name: String, onLine: (String) -> Unit): String? {
+        if (!send("getvar:$name")) return null
+        val (code, body) = readFinal(TIMEOUT_MS, onLine) ?: return null
+        return if (code == "OKAY") body.trim() else null
     }
 
     private fun send(command: String): Boolean {
