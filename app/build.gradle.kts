@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "skypin.img.id"
-        minSdk = 26
+        minSdk = 30
         targetSdk = 35
         versionCode = 969
         versionName = "9.6.9"

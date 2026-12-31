@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,18 +33,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.skypin969.skyimg.storage.ImageFile
+import com.skypin969.skyimg.storage.allFilesAccessIntent
+import com.skypin969.skyimg.storage.findImages
+import com.skypin969.skyimg.storage.hasAllFilesAccess
+import com.skypin969.skyimg.storage.sharedStorageRoot
 
 /** Partitions offered by FLASH FILE IMG in Sky Flasher, in the same order. */
 private val PARTITIONS = listOf("boot", "init_boot", "vendor_boot")
 
 /**
  * Screens of the FLASH FILE IMG flow.
- * USB detection, fastboot commands and file search are not connected yet,
- * so the file list stays empty and the device steps wait.
+ * USB detection and fastboot commands are not connected yet,
+ * so the device steps wait.
  */
 private sealed interface Screen {
+    data object FileAccess : Screen
     data object Partition : Screen
     data object Files : Screen
     data object WaitFastboot : Screen
@@ -50,22 +61,49 @@ private sealed interface Screen {
     data object AfterFlash : Screen
 }
 
-/** Image files found on the phone. Empty until file search is added. */
-private val IMAGE_FILES: List<String> = emptyList()
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkyImgApp() {
     MaterialTheme {
-        var screen by remember { mutableStateOf<Screen>(Screen.Partition) }
+        var screen by remember {
+            mutableStateOf<Screen>(if (hasAllFilesAccess()) Screen.Partition else Screen.FileAccess)
+        }
+        var askedForAccess by remember { mutableStateOf(false) }
+        var accessRefused by remember { mutableStateOf(false) }
         var showOtherDialog by remember { mutableStateOf(false) }
-        val activity = LocalContext.current as? Activity
+        val context = LocalContext.current
+        val activity = context as? Activity
+
+        // Back from the Android settings page: continue if access is on,
+        // otherwise say that it is still off.
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME && screen == Screen.FileAccess) {
+                    if (hasAllFilesAccess()) {
+                        screen = Screen.Partition
+                    } else if (askedForAccess) {
+                        accessRefused = true
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
 
         Scaffold(
             topBar = { TopAppBar(title = { Text("Sky Img") }) }
         ) { innerPadding ->
             val modifier = Modifier.padding(innerPadding)
             when (val current = screen) {
+                Screen.FileAccess -> FileAccessScreen(
+                    modifier = modifier,
+                    refused = accessRefused,
+                    onOpenSettings = {
+                        askedForAccess = true
+                        activity?.startActivity(allFilesAccessIntent(context))
+                    }
+                )
                 Screen.Partition -> PartitionScreen(
                     modifier = modifier,
                     onPartition = { screen = Screen.Files },
@@ -75,7 +113,6 @@ fun SkyImgApp() {
                 )
                 Screen.Files -> FilesScreen(
                     modifier = modifier,
-                    imageFiles = IMAGE_FILES,
                     onFile = { screen = Screen.WaitFastboot },
                     onBack = { screen = Screen.Partition }
                 )
@@ -131,6 +168,49 @@ fun SkyImgApp() {
 }
 
 @Composable
+private fun FileAccessScreen(
+    modifier: Modifier,
+    refused: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+        Text(
+            text = "File access needed",
+            style = MaterialTheme.typography.titleLarge
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        if (refused) {
+            Text(
+                text = "Permission is still off, so Sky Img cannot find .img files yet.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.error
+            )
+        } else {
+            Text(
+                text = "Sky Img finds .img files in your phone storage, the same way Sky Flasher does. Android needs your permission first.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Tap Open settings, turn on Allow access to all files for Sky Img, then come back to the app.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+        ) {
+            Text("Open settings")
+        }
+    }
+}
+
+@Composable
 private fun PartitionScreen(
     modifier: Modifier,
     onPartition: (String) -> Unit,
@@ -155,30 +235,32 @@ private fun PartitionScreen(
 @Composable
 private fun FilesScreen(
     modifier: Modifier,
-    imageFiles: List<String>,
-    onFile: (String) -> Unit,
+    onFile: (ImageFile) -> Unit,
     onBack: () -> Unit
 ) {
+    // Same search as Sky Flasher: .img in the shared storage root and one folder below it.
+    val imageFiles = remember { findImages(sharedStorageRoot()) }
     Column(modifier = modifier.fillMaxSize()) {
-        if (imageFiles.isEmpty()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "No .img files found",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Please download or transfer an image there.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            imageFiles.forEach { file ->
-                MenuRow(label = file) { onFile(file) }
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            if (imageFiles.isEmpty()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "No .img files found",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Please download or transfer an image there.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                imageFiles.forEach { file ->
+                    MenuRow(label = file.name, detail = file.folder) { onFile(file) }
+                }
             }
         }
-        Spacer(modifier = Modifier.weight(1f))
         BackButton(onClick = onBack)
     }
 }
@@ -236,7 +318,7 @@ private fun AfterFlashScreen(
 }
 
 @Composable
-private fun MenuRow(label: String, onClick: () -> Unit) {
+private fun MenuRow(label: String, detail: String? = null, onClick: () -> Unit) {
     Column {
         Row(
             modifier = Modifier
@@ -247,7 +329,16 @@ private fun MenuRow(label: String, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                if (detail != null) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Text(
                 text = "›",
                 style = MaterialTheme.typography.titleLarge,
