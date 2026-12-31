@@ -77,7 +77,7 @@ class FastbootLink private constructor(
             when (reply.substring(0, 4)) {
                 "INFO" -> onLine("(bootloader) $body")
                 "OKAY" -> {
-                    onLine("OKAY [ ${secondsSince(start)}s]")
+                    printResult(command, body.trim(), start, onLine)
                     onLine("Finished. Total time: ${secondsSince(start)}s")
                     return true
                 }
@@ -107,13 +107,13 @@ class FastbootLink private constructor(
         if (!sendFile(file)) return noResponse(onLine)
         val (sentCode, sentBody) = readFinal(FLASH_TIMEOUT_MS, onLine) ?: return noResponse(onLine)
         if (sentCode != "OKAY") return failed(onLine, sentCode, sentBody)
-        onLine("Sending '$target' (${size / 1024} KB) OKAY [ ${secondsSince(sendStart)}s]")
+        onLine(statusLine("Sending '$target' (${size / 1024} KB)", sendStart))
 
         val writeStart = System.nanoTime()
         if (!send("flash:$target")) return noResponse(onLine)
         val (writeCode, writeBody) = readFinal(FLASH_TIMEOUT_MS, onLine) ?: return noResponse(onLine)
         if (writeCode != "OKAY") return failed(onLine, writeCode, writeBody)
-        onLine("Writing '$target' OKAY [ ${secondsSince(writeStart)}s]")
+        onLine(statusLine("Writing '$target'", writeStart))
         onLine("Finished. Total time: ${secondsSince(sendStart)}s")
         return true
     }
@@ -206,6 +206,25 @@ class FastbootLink private constructor(
             }
             return FastbootLink(connection, usbInterface, bulkOut, bulkIn)
         }
+    }
+}
+
+/** Time column as fastboot prints it, for example OKAY [  0.541s]. */
+private fun okayTime(start: Long): String =
+    String.format(Locale.US, "OKAY [%7.3fs]", (System.nanoTime() - start) / 1_000_000_000.0)
+
+/** A status line as fastboot prints it: the message, then OKAY and the time on the same line. */
+private fun statusLine(message: String, start: Long): String = "${message.padEnd(49)} ${okayTime(start)}"
+
+/** The lines fastboot prints for a successful command, before 'Finished'. */
+private fun printResult(command: String, body: String, start: Long, onLine: (String) -> Unit) {
+    when {
+        command.startsWith("getvar:") -> onLine("${command.removePrefix("getvar:")}: $body")
+        command.startsWith("set_active:") ->
+            onLine(statusLine("Setting current slot to '${command.removePrefix("set_active:")}'", start))
+        command == "reboot" -> onLine(statusLine("Rebooting", start))
+        command == "reboot-bootloader" -> onLine(statusLine("Rebooting into bootloader", start))
+        else -> onLine(okayTime(start))
     }
 }
 
