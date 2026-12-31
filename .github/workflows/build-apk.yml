@@ -28,7 +28,10 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Upload APK
+        # The build result is what matters; a full artifact quota must not turn the run red.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: sky-img-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 1
