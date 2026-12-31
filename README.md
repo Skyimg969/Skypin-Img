@@ -6,7 +6,7 @@ Sky Img is the Android version of the FLASH FILE IMG menu in [Sky Flasher](https
 
 ## Status
 
-Work in progress. The screens of the FLASH FILE IMG flow are in place: the partition menu with slot options, the file list, the fastboot prompt, the log, and the menu after a flash. The app asks for "All files access" first, then lists the `.img` files the same way Sky Flasher does. The device steps find a phone in fastboot mode over USB OTG, ask for USB permission, and run `set_active`, `getvar current-slot`, `reboot`, and `reboot-bootloader`. Flashing a file is not connected yet.
+Work in progress. The screens of the FLASH FILE IMG flow are in place: the partition menu with slot options, the file list, the fastboot prompt, the log, and the menu after a flash. The app asks for "All files access" first, then lists the `.img` files the same way Sky Flasher does. The device steps find a phone in fastboot mode over USB OTG, ask for USB permission, and run `set_active`, `getvar current-slot`, `reboot`, and `reboot-bootloader`. Flashing sends the chosen file to the chosen partition after a confirmation. Files larger than the phone's download limit are not split yet.
 
 ## Open in Android Studio
 

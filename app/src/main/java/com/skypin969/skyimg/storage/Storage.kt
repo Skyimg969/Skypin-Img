@@ -12,7 +12,7 @@ private const val SKIPPED_FOLDER = "Android"
 private const val IMAGE_EXTENSION = ".img"
 
 /** One .img file. [folder] is shown under the name, as in Sky Flasher. */
-data class ImageFile(val name: String, val folder: String)
+data class ImageFile(val name: String, val folder: String, val file: File)
 
 /** The shared storage root, the same folder Sky Flasher searches on Termux. */
 @Suppress("DEPRECATION")
@@ -46,7 +46,7 @@ fun findImages(root: File): List<ImageFile> {
             val isRoot = folder == root
             val relativePath = if (isRoot) name else "${folder.name}/$name"
             val shownFolder = if (isRoot) root.path + "/" else folder.name
-            found.add(relativePath to ImageFile(name = name, folder = shownFolder))
+            found.add(relativePath to ImageFile(name = name, folder = shownFolder, file = File(folder, name)))
         }
     }
     return found.sortedBy { it.first.lowercase() }.map { it.second }

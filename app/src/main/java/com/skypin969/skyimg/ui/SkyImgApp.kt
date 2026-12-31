@@ -103,9 +103,9 @@ private val SkyImgColors = lightColorScheme(
 private sealed interface Screen {
     data object FileAccess : Screen
     data object Partition : Screen
-    data object Files : Screen
+    data class Files(val partition: String) : Screen
+    data class Confirm(val partition: String, val image: ImageFile) : Screen
     data class WaitFastboot(val action: FastbootAction) : Screen
-    data object AfterFlash : Screen
 }
 
 /** Where the device step is, as shown under the title. */
@@ -156,23 +156,28 @@ fun SkyImgApp() {
                 )
                 Screen.Partition -> PartitionScreen(
                     modifier = modifier,
-                    onPartition = { screen = Screen.Files },
+                    onPartition = { name -> screen = Screen.Files(name) },
                     onOtherPartition = { showOtherDialog = true },
                     onSlotAction = { action -> screen = Screen.WaitFastboot(action) },
                     onBack = { activity?.finish() }
                 )
-                Screen.Files -> FilesScreen(
+                is Screen.Files -> FilesScreen(
                     modifier = modifier,
-                    onFile = { screen = Screen.WaitFastboot(FastbootAction.Detect) },
+                    onFile = { file -> screen = Screen.Confirm(current.partition, file) },
                     onBack = { screen = Screen.Partition }
+                )
+                is Screen.Confirm -> ConfirmScreen(
+                    modifier = modifier,
+                    partition = current.partition,
+                    image = current.image,
+                    onCancel = { screen = Screen.Files(current.partition) },
+                    onFlash = {
+                        screen = Screen.WaitFastboot(FastbootAction.Flash(current.partition, current.image.file))
+                    }
                 )
                 is Screen.WaitFastboot -> WaitFastbootScreen(
                     modifier = modifier,
                     action = current.action,
-                    onBack = { screen = Screen.Partition }
-                )
-                Screen.AfterFlash -> AfterFlashScreen(
-                    modifier = modifier,
                     onFlashAnother = { screen = Screen.Partition },
                     onReboot = { screen = Screen.WaitFastboot(FastbootAction.Reboot) },
                     onRebootBootloader = { screen = Screen.WaitFastboot(FastbootAction.RebootBootloader) },
@@ -214,7 +219,7 @@ fun SkyImgApp() {
                             val typed = partitionName.trim()
                             showOtherDialog = false
                             // An empty name keeps the partition menu open.
-                            if (typed.isNotEmpty()) screen = Screen.Files
+                            if (typed.isNotEmpty()) screen = Screen.Files(typed)
                         }
                     ) {
                         Text("OK")
@@ -381,13 +386,21 @@ private fun FilesScreen(
 }
 
 @Composable
-private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBack: () -> Unit) {
+private fun WaitFastbootScreen(
+    modifier: Modifier,
+    action: FastbootAction,
+    onFlashAnother: () -> Unit,
+    onReboot: () -> Unit,
+    onRebootBootloader: () -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val usb = remember { context.getSystemService(Context.USB_SERVICE) as UsbManager }
     var status by remember { mutableStateOf(DeviceStatus.Searching) }
     var output by remember { mutableStateOf<List<String>>(emptyList()) }
     var permissionAnswer by remember { mutableStateOf<Boolean?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    var result by remember { mutableStateOf<Boolean?>(null) }
 
     // Android sends the answer to the USB permission request as a broadcast.
     DisposableEffect(context) {
@@ -408,6 +421,7 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
     // Looks for the phone every half second, as Sky Flasher does, then runs the action once.
     LaunchedEffect(action, attempt) {
         output = emptyList()
+        result = null
         permissionAnswer = null
         while (true) {
             val device = findFastbootDevice(usb)
@@ -434,16 +448,24 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
                 continue
             }
             status = DeviceStatus.Connected
-            val command = action.command()
             val lines = mutableListOf<String>()
+            var ok = false
             try {
-                withContext(Dispatchers.IO) {
-                    command?.let { c -> link.run(c) { line -> lines.add(line) } }
+                ok = withContext(Dispatchers.IO) {
+                    val flashAction = action as? FastbootAction.Flash
+                    if (flashAction != null) {
+                        link.flash(flashAction.partition, flashAction.image) { line -> lines.add(line) }
+                    } else {
+                        action.command()?.let { c -> link.run(c) { line -> lines.add(line) } } ?: false
+                    }
                 }
+            } catch (e: Exception) {
+                lines.add("FAILED (${e.message ?: "unknown error"})")
             } finally {
                 link.close()
             }
             output = lines
+            result = ok
             break
         }
     }
@@ -495,6 +517,19 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
                     color = SuccessGreen
                 )
             }
+            val resultText = when (action) {
+                is FastbootAction.Flash -> if (result == true) "Flashing complete" else "Flashing failed"
+                is FastbootAction.SetSlot -> if (result == true) "Active slot set to ${action.slot}" else "Set active slot failed"
+                else -> null
+            }
+            if (result != null && resultText != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = resultText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (result == true) SuccessGreen else MaterialTheme.colorScheme.error
+                )
+            }
             if (output.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Column(
@@ -517,26 +552,89 @@ private fun WaitFastbootScreen(modifier: Modifier, action: FastbootAction, onBac
                     }
                 }
             }
+            if (result != null && (action is FastbootAction.Flash || action is FastbootAction.SetSlot)) {
+                Spacer(modifier = Modifier.height(16.dp))
+                NextMenu(
+                    onFlashAnother = onFlashAnother,
+                    onReboot = onReboot,
+                    onRebootBootloader = onRebootBootloader
+                )
+            }
         }
         BackButton(onClick = onBack)
     }
 }
 
+/** Menu shown after a flash or a slot change, as in Sky Flasher. */
 @Composable
-private fun AfterFlashScreen(
-    modifier: Modifier,
+private fun NextMenu(
     onFlashAnother: () -> Unit,
     onReboot: () -> Unit,
-    onRebootBootloader: () -> Unit,
-    onBack: () -> Unit
+    onRebootBootloader: () -> Unit
 ) {
-    Column(modifier = modifier.fillMaxSize()) {
-        SectionLabel("Next")
-        ListRow(label = "Flash another file", onClick = onFlashAnother)
-        ListRow(label = "Reboot device", onClick = onReboot)
-        ListRow(label = "Reboot to bootloader", onClick = onRebootBootloader)
+    SectionLabel("Next")
+    ListRow(label = "Flash another file", onClick = onFlashAnother)
+    ListRow(label = "Reboot device", onClick = onReboot)
+    ListRow(label = "Reboot to bootloader", onClick = onRebootBootloader)
+}
+
+/** Asks once more before the flash starts. This step is an addition to the Sky Flasher flow. */
+@Composable
+private fun ConfirmScreen(
+    modifier: Modifier,
+    partition: String,
+    image: ImageFile,
+    onCancel: () -> Unit,
+    onFlash: () -> Unit
+) {
+    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+        Text(
+            text = "Flash this file?",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Partition",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(text = partition, style = MaterialTheme.typography.bodyLarge)
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "File",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(text = image.name, style = MaterialTheme.typography.bodyLarge)
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Folder",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(text = image.folder, style = MaterialTheme.typography.bodyLarge)
         Spacer(modifier = Modifier.weight(1f))
-        BackButton(onClick = onBack)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+            ) {
+                Text("Cancel")
+            }
+            OutlinedButton(
+                onClick = onFlash,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+            ) {
+                Text("Flash")
+            }
+        }
     }
 }
 
