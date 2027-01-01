@@ -6,12 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,20 +24,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,14 +51,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -67,6 +82,7 @@ import com.skypin969.skyimg.fastboot.requestUsbPermission
 import com.skypin969.skyimg.storage.ImageFile
 import com.skypin969.skyimg.storage.allFilesAccessIntent
 import com.skypin969.skyimg.storage.findImages
+import com.skypin969.skyimg.storage.formatSize
 import com.skypin969.skyimg.storage.hasAllFilesAccess
 import com.skypin969.skyimg.storage.sharedStorageRoot
 import kotlinx.coroutines.Dispatchers
@@ -79,12 +95,28 @@ import kotlinx.coroutines.withContext
 /** Partitions offered by FLASH FILE IMG in Sky Flasher, in the same order. */
 private val PARTITIONS = listOf("boot", "init_boot", "vendor_boot")
 
+/** Short notes under each partition name, from the approved mockup. */
+private val PARTITION_NOTES = mapOf(
+    "boot" to "Kernel and ramdisk",
+    "init_boot" to "Generic ramdisk",
+    "vendor_boot" to "Vendor ramdisk"
+)
+
 /** Green for OKAY and connected lines, the same as the approved mockup. */
 private val SuccessGreen = Color(0xFF2E7D32)
 
-/** Neutral colors from the approved mockup: black, grey and white, instead of the default purple. */
+/** Navy from the app icon: the main buttons and the icon tiles. */
+private val Navy = Color(0xFF0C447C)
+
+/** Blue ring from the app icon. */
+private val Blue = Color(0xFF378ADD)
+
+/** Light blue behind the warning text in the flash popup. */
+private val CalloutBackground = Color(0xFFE6F1FB)
+
+/** Neutral colors from the approved mockup: black, grey and white, with navy for the main actions. */
 private val SkyImgColors = lightColorScheme(
-    primary = Color.Black,
+    primary = Navy,
     onPrimary = Color.White,
     background = Color.White,
     onBackground = Color.Black,
@@ -111,7 +143,6 @@ private sealed interface Screen {
 /** Where the device step is, as shown under the title. */
 private enum class DeviceStatus { Searching, AwaitingPermission, PermissionDenied, Connected }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkyImgApp() {
     MaterialTheme(colorScheme = SkyImgColors) {
@@ -141,100 +172,96 @@ fun SkyImgApp() {
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
 
-        Scaffold(
-            topBar = { TopAppBar(title = { Text("Sky Img") }) }
-        ) { innerPadding ->
-            val modifier = Modifier.padding(innerPadding)
-            when (val current = screen) {
-                Screen.FileAccess -> FileAccessScreen(
-                    modifier = modifier,
-                    refused = accessRefused,
-                    onOpenSettings = {
-                        askedForAccess = true
-                        activity?.startActivity(allFilesAccessIntent(context))
+        Scaffold { innerPadding ->
+            Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                AppHeader()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (val current = screen) {
+                        Screen.FileAccess -> FileAccessScreen(
+                            modifier = Modifier,
+                            refused = accessRefused,
+                            onOpenSettings = {
+                                askedForAccess = true
+                                activity?.startActivity(allFilesAccessIntent(context))
+                            }
+                        )
+                        Screen.Partition -> PartitionScreen(
+                            modifier = Modifier,
+                            onPartition = { name -> screen = Screen.Files(name) },
+                            onOtherPartition = { showOtherDialog = true },
+                            onSlotAction = { action -> screen = Screen.WaitFastboot(action) },
+                            onBack = { activity?.finish() }
+                        )
+                        is Screen.Files -> FilesScreen(
+                            modifier = Modifier,
+                            onFile = { file -> screen = Screen.Confirm(current.partition, file) },
+                            onBack = { screen = Screen.Partition }
+                        )
+                        is Screen.Confirm -> {
+                            // The file list stays behind the popup, as in the mockup.
+                            FilesScreen(
+                                modifier = Modifier,
+                                onFile = {},
+                                onBack = { screen = Screen.Partition }
+                            )
+                            ConfirmPopup(
+                                partition = current.partition,
+                                image = current.image,
+                                onCancel = { screen = Screen.Files(current.partition) },
+                                onFlash = {
+                                    screen = Screen.WaitFastboot(FastbootAction.Flash(current.partition, current.image.file))
+                                }
+                            )
+                        }
+                        is Screen.WaitFastboot -> WaitFastbootScreen(
+                            modifier = Modifier,
+                            action = current.action,
+                            onFlashAnother = { screen = Screen.Partition },
+                            onReboot = { screen = Screen.WaitFastboot(FastbootAction.Reboot) },
+                            onRebootBootloader = { screen = Screen.WaitFastboot(FastbootAction.RebootBootloader) },
+                            onBack = { screen = Screen.Partition }
+                        )
                     }
-                )
-                Screen.Partition -> PartitionScreen(
-                    modifier = modifier,
-                    onPartition = { name -> screen = Screen.Files(name) },
-                    onOtherPartition = { showOtherDialog = true },
-                    onSlotAction = { action -> screen = Screen.WaitFastboot(action) },
-                    onBack = { activity?.finish() }
-                )
-                is Screen.Files -> FilesScreen(
-                    modifier = modifier,
-                    onFile = { file -> screen = Screen.Confirm(current.partition, file) },
-                    onBack = { screen = Screen.Partition }
-                )
-                is Screen.Confirm -> ConfirmScreen(
-                    modifier = modifier,
-                    partition = current.partition,
-                    image = current.image,
-                    onCancel = { screen = Screen.Files(current.partition) },
-                    onFlash = {
-                        screen = Screen.WaitFastboot(FastbootAction.Flash(current.partition, current.image.file))
-                    }
-                )
-                is Screen.WaitFastboot -> WaitFastbootScreen(
-                    modifier = modifier,
-                    action = current.action,
-                    onFlashAnother = { screen = Screen.Partition },
-                    onReboot = { screen = Screen.WaitFastboot(FastbootAction.Reboot) },
-                    onRebootBootloader = { screen = Screen.WaitFastboot(FastbootAction.RebootBootloader) },
-                    onBack = { screen = Screen.Partition }
-                )
+                }
             }
         }
 
         if (showOtherDialog) {
-            var partitionName by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showOtherDialog = false },
-                modifier = Modifier.width(320.dp),
-                shape = RoundedCornerShape(16.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                title = {
-                    Text(
-                        text = "Partition name",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                },
-                text = {
-                    OutlinedTextField(
-                        value = partitionName,
-                        onValueChange = { partitionName = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        placeholder = { Text("Type the partition name") },
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true
-                    )
-                },
-                confirmButton = {
-                    OutlinedButton(
-                        shape = RoundedCornerShape(12.dp),
-                        onClick = {
-                            val typed = partitionName.trim()
-                            showOtherDialog = false
-                            // An empty name keeps the partition menu open.
-                            if (typed.isNotEmpty()) screen = Screen.Files(typed)
-                        }
-                    ) {
-                        Text("OK")
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(
-                        shape = RoundedCornerShape(12.dp),
-                        onClick = { showOtherDialog = false }
-                    ) {
-                        Text("Cancel")
-                    }
+            OtherPartitionPopup(
+                onDismiss = { showOtherDialog = false },
+                onContinue = { typed ->
+                    showOtherDialog = false
+                    screen = Screen.Files(typed)
                 }
             )
         }
+    }
+}
+
+/** Header with the optical disc and the app name, as in the mockup. */
+@Composable
+private fun AppHeader() {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_sky_disc),
+                contentDescription = null,
+                modifier = Modifier.size(26.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "Sky Img",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -302,13 +329,47 @@ private fun StepRow(number: Int, text: String) {
     }
 }
 
+/** Screen title and the short line under it, as in the mockup. */
+@Composable
+private fun ScreenTitle(title: String, subtitle: String) {
+    Column {
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+    }
+}
+
+/** Scrolling body of a screen, above the Back button. */
+@Composable
+private fun ColumnScope.ScreenBody(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+        content = content
+    )
+}
+
 @Composable
 private fun SectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp)
+        modifier = Modifier.padding(bottom = 8.dp)
     )
 }
 
@@ -320,17 +381,38 @@ private fun PartitionScreen(
     onSlotAction: (FastbootAction) -> Unit,
     onBack: () -> Unit
 ) {
-    Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SectionLabel("Partition")
-        PARTITIONS.forEach { name ->
-            ListRow(label = name) { onPartition(name) }
+    Column(modifier = modifier.fillMaxSize()) {
+        ScreenBody {
+            ScreenTitle(title = "Choose partition", subtitle = "Pick the partition to flash.")
+            SectionLabel("Partition")
+            MenuCard {
+                PARTITIONS.forEachIndexed { index, name ->
+                    MenuRow(
+                        name = name,
+                        description = PARTITION_NOTES[name],
+                        showDivider = index > 0
+                    ) { onPartition(name) }
+                }
+                MenuRow(
+                    name = "Other partition",
+                    description = "Type a partition name",
+                    showDivider = true,
+                    onClick = onOtherPartition
+                )
+            }
+            SectionLabel("Slot")
+            MenuCard {
+                MenuRow(name = "Switch to slot a", description = "Make slot a the active slot") {
+                    onSlotAction(FastbootAction.SetSlot("a"))
+                }
+                MenuRow(name = "Switch to slot b", description = "Make slot b the active slot", showDivider = true) {
+                    onSlotAction(FastbootAction.SetSlot("b"))
+                }
+                MenuRow(name = "Check current slot", description = "Show the slot in use now", showDivider = true) {
+                    onSlotAction(FastbootAction.CheckSlot)
+                }
+            }
         }
-        ListRow(label = "Other partition", onClick = onOtherPartition)
-        SectionLabel("Slot")
-        ListRow(label = "Switch to slot a") { onSlotAction(FastbootAction.SetSlot("a")) }
-        ListRow(label = "Switch to slot b") { onSlotAction(FastbootAction.SetSlot("b")) }
-        ListRow(label = "Check current slot") { onSlotAction(FastbootAction.CheckSlot) }
-        Spacer(modifier = Modifier.height(16.dp))
         BackButton(onClick = onBack)
     }
 }
@@ -344,44 +426,64 @@ private fun FilesScreen(
     // Same search as Sky Flasher: .img in the shared storage root and one folder below it.
     val imageFiles = remember { findImages(sharedStorageRoot()) }
     Column(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        ScreenBody {
+            ScreenTitle(title = "Choose file", subtitle = "Files in the Download folder.")
             if (imageFiles.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_folder),
-                        contentDescription = null,
-                        modifier = Modifier.size(32.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "No .img files found",
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Please download or transfer an image there.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                EmptyFilesPanel()
             } else {
-                SectionLabel(
-                    if (imageFiles.size == 1) "1 .img file found" else "${imageFiles.size} .img files found"
-                )
-                imageFiles.forEach { file ->
-                    ListRow(label = file.name, detail = file.folder) { onFile(file) }
+                MenuCard {
+                    imageFiles.forEachIndexed { index, file ->
+                        MenuRow(
+                            name = file.name,
+                            meta = formatSize(file.sizeBytes),
+                            showDivider = index > 0,
+                            chevron = false
+                        ) { onFile(file) }
+                    }
                 }
             }
         }
         BackButton(onClick = onBack)
+    }
+}
+
+/** Dashed panel shown when no .img file is found, as in the mockup. */
+@Composable
+private fun EmptyFilesPanel() {
+    val borderColor = MaterialTheme.colorScheme.outline
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = CornerRadius(14.dp.toPx()),
+                    style = Stroke(
+                        width = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                    )
+                )
+            }
+            .padding(horizontal = 20.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        NavyTile(iconRes = R.drawable.ic_file_off, tile = 56.dp, iconSize = 26.dp)
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = "No .img files found",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Copy an .img file into the Download folder, then come back to this screen.",
+            fontSize = 13.sp,
+            lineHeight = 21.sp,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(max = 240.dp)
+        )
     }
 }
 
@@ -471,64 +573,62 @@ private fun WaitFastbootScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
-            Text(
-                text = "Ensure you're in Fastboot mode",
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            when (status) {
-                DeviceStatus.Searching -> Text(
-                    text = "device not connected...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                DeviceStatus.AwaitingPermission -> Text(
-                    text = "device found, waiting for USB permission...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                DeviceStatus.PermissionDenied -> {
-                    Text(
-                        text = "USB permission denied",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { attempt++ },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                    ) {
-                        Text("Try again")
-                    }
-                }
-                DeviceStatus.Connected -> Text(
-                    text = "device connected",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SuccessGreen
-                )
-            }
-            val resultText = when (action) {
-                is FastbootAction.Flash -> if (result == true) "Flashing complete" else "Flashing failed"
-                is FastbootAction.SetSlot -> if (result == true) "Active slot set to ${action.slot}" else "Set active slot failed"
-                else -> null
-            }
-            if (result != null && resultText != null) {
-                Spacer(modifier = Modifier.height(12.dp))
+        ScreenBody {
+            if (result == true && action is FastbootAction.Flash) {
+                FlashedBlock()
+            } else {
                 Text(
-                    text = resultText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (result == true) SuccessGreen else MaterialTheme.colorScheme.error
+                    text = "Ensure you're in Fastboot mode",
+                    style = MaterialTheme.typography.bodyLarge
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                when (status) {
+                    DeviceStatus.Searching -> Text(
+                        text = "device not connected...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DeviceStatus.AwaitingPermission -> Text(
+                        text = "device found, waiting for USB permission...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DeviceStatus.PermissionDenied -> {
+                        Text(
+                            text = "USB permission denied",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { attempt++ },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                        ) {
+                            Text("Try again")
+                        }
+                    }
+                    DeviceStatus.Connected -> Text(
+                        text = "device connected",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SuccessGreen
+                    )
+                }
+                val resultText = when (action) {
+                    is FastbootAction.Flash -> if (result == true) "Flashing complete" else "Flashing failed"
+                    is FastbootAction.SetSlot -> if (result == true) "Active slot set to ${action.slot}" else "Set active slot failed"
+                    else -> null
+                }
+                if (result != null && resultText != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = resultText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (result == true) SuccessGreen else MaterialTheme.colorScheme.error
+                    )
+                }
             }
             if (output.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -536,13 +636,14 @@ private fun WaitFastbootScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                        .padding(16.dp)
+                        .padding(12.dp)
                 ) {
                     output.forEach { line ->
                         Text(
                             text = line,
                             fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 12.sp,
+                            lineHeight = 20.sp,
                             color = when {
                                 line.startsWith("OKAY") -> SuccessGreen
                                 line.startsWith("FAILED") -> MaterialTheme.colorScheme.error
@@ -565,6 +666,39 @@ private fun WaitFastbootScreen(
     }
 }
 
+/** Check mark on a navy disc with a blue ring, shown when the flash succeeds. */
+@Composable
+private fun FlashedBlock() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(modifier = Modifier.size(78.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.size(78.dp).border(3.dp, Blue, CircleShape)) {}
+            Box(
+                modifier = Modifier.size(64.dp).background(Navy, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_check),
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                    tint = Color.White
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(22.dp))
+        Text(
+            text = "Flashing complete",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            color = SuccessGreen
+        )
+    }
+}
+
 /** Menu shown after a flash or a slot change, as in Sky Flasher. */
 @Composable
 private fun NextMenu(
@@ -573,113 +707,285 @@ private fun NextMenu(
     onRebootBootloader: () -> Unit
 ) {
     SectionLabel("Next")
-    ListRow(label = "Flash another file", onClick = onFlashAnother)
-    ListRow(label = "Reboot device", onClick = onReboot)
-    ListRow(label = "Reboot to bootloader", onClick = onRebootBootloader)
+    MenuCard {
+        MenuRow(name = "Flash another file", onClick = onFlashAnother)
+        MenuRow(name = "Reboot device", showDivider = true, onClick = onReboot)
+        MenuRow(name = "Reboot to bootloader", showDivider = true, onClick = onRebootBootloader)
+    }
 }
 
-/** Asks once more before the flash starts. This step is an addition to the Sky Flasher flow. */
+/** Popup asked once more before the flash starts. This step is an addition to the Sky Flasher flow. */
 @Composable
-private fun ConfirmScreen(
-    modifier: Modifier,
+private fun ConfirmPopup(
     partition: String,
     image: ImageFile,
     onCancel: () -> Unit,
     onFlash: () -> Unit
 ) {
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
-        Text(
-            text = "Flash this file?",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Medium
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "Partition",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(text = partition, style = MaterialTheme.typography.bodyLarge)
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "File",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(text = image.name, style = MaterialTheme.typography.bodyLarge)
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Folder",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(text = image.folder, style = MaterialTheme.typography.bodyLarge)
-        Spacer(modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    PopupCard(
+        onDismiss = onCancel,
+        title = "Flash ${image.name} to partition $partition on this phone?",
+        icon = { NavyTile(iconRes = R.drawable.ic_alert_triangle, tile = 56.dp, iconSize = 26.dp) },
+        content = {
+            Text(
+                text = "On A/B phones the file goes to the active slot, for example ${partition}_a on slot A.",
+                fontSize = 14.sp,
+                lineHeight = 21.sp,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CalloutBackground, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_alert_triangle),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = Navy
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "A wrong image can stop the phone from starting. Check the file before you flash.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = Navy
+                )
+            }
+        },
+        buttons = {
             OutlinedButton(
                 onClick = onCancel,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
+                    .height(48.dp)
             ) {
-                Text("Cancel")
+                Text("Cancel", fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
+            NavyButton(text = "Flash", onClick = onFlash, modifier = Modifier.weight(1f))
+        }
+    )
+}
+
+/** Popup to type a partition name that is not in the list. */
+@Composable
+private fun OtherPartitionPopup(
+    onDismiss: () -> Unit,
+    onContinue: (String) -> Unit
+) {
+    var partitionName by remember { mutableStateOf("") }
+    PopupCard(
+        onDismiss = onDismiss,
+        title = "Other partition",
+        content = {
+            OutlinedTextField(
+                value = partitionName,
+                onValueChange = { partitionName = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Partition name") },
+                placeholder = { Text("Type the partition name") },
+                shape = RoundedCornerShape(6.dp),
+                singleLine = true
+            )
+        },
+        buttons = {
             OutlinedButton(
-                onClick = onFlash,
-                shape = RoundedCornerShape(12.dp),
+                onClick = onDismiss,
+                shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
+                    .height(48.dp)
             ) {
-                Text("Flash")
+                Text("Cancel", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            }
+            NavyButton(
+                text = "Continue",
+                onClick = {
+                    // An empty name keeps the popup open.
+                    val typed = partitionName.trim()
+                    if (typed.isNotEmpty()) onContinue(typed)
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    )
+}
+
+/** Centred popup with a white card over a dimmed screen. */
+@Composable
+private fun PopupCard(
+    onDismiss: () -> Unit,
+    title: String,
+    icon: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+    buttons: @Composable RowScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 340.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (icon != null) {
+                    icon()
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+                Text(
+                    text = title,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                content()
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    buttons()
+                }
             }
         }
     }
 }
 
-/** Row used by every menu list: taller, with an inset divider. */
+/** Navy square with a white icon, as the icon tiles in the mockup. */
 @Composable
-private fun ListRow(label: String, detail: String? = null, onClick: () -> Unit) {
+private fun NavyTile(iconRes: Int, tile: Dp, iconSize: Dp) {
+    Box(
+        modifier = Modifier
+            .size(tile)
+            .background(Navy, RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = null,
+            modifier = Modifier.size(iconSize),
+            tint = Color.White
+        )
+    }
+}
+
+/** Rounded card that holds a menu list, with a thin border. */
+@Composable
+private fun MenuCard(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 18.dp)
+            .clip(shape)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        content = content
+    )
+}
+
+/** One row of a menu card: name, optional note, optional size and a chevron. */
+@Composable
+private fun MenuRow(
+    name: String,
+    description: String? = null,
+    meta: String? = null,
+    showDivider: Boolean = false,
+    chevron: Boolean = true,
+    onClick: () -> Unit
+) {
     Column {
+        if (showDivider) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
+                .heightIn(min = 60.dp)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = label, style = MaterialTheme.typography.bodyLarge)
-                if (detail != null) {
+                Text(
+                    text = name,
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (description != null) {
                     Text(
-                        text = detail,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = description,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            Text(
-                text = "›",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (chevron) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
     }
 }
 
+/** Solid navy button from the mockup: 48 dp tall with 6 dp corners. */
+@Composable
+private fun NavyButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White),
+        modifier = modifier.height(48.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.3.sp
+        )
+    }
+}
+
+/** Back button pinned at the bottom of every screen, as in the mockup. */
 @Composable
 private fun BackButton(onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 14.dp)
     ) {
-        Text("Back")
+        NavyButton(text = "Back", onClick = onClick, modifier = Modifier.fillMaxWidth())
     }
 }

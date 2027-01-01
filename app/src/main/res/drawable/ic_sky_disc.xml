@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The optical disc from the app icon, used in the in-app header. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26dp"
+    android:height="26dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0C447C"
+        android:pathData="M54,14 A40,40 0 1,1 53.99,14 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,45 A9,9 0 1,1 53.99,45 Z" />
+    <path
+        android:pathData="M54,8 A46,46 0 1,1 53.99,8"
+        android:strokeColor="#378ADD"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:trimPathEnd="0.75" />
+</vector>
