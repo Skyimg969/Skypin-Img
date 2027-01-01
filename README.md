@@ -1,23 +1,35 @@
 # Sky Img
 
-Android app for flashing a single `.img` file to a Xiaomi device in fastboot mode. The phone running the app connects to the target device with a USB OTG cable.
+Android app for flashing one `.img` file to a phone in fastboot mode. The phone running the app connects to the target phone with a USB OTG cable.
 
-Sky Img is the Android version of the FLASH FILE IMG menu in [Sky Flasher](https://github.com/skypin969/sky-flasher). Sky Flasher runs in Termux and is not changed by this project.
+## Warning
+
+Flashing overwrites a partition on the target phone. A wrong file or a wrong partition can stop the phone from starting. Back up anything important first, check the file name and the partition before you confirm, and flash only files that match your phone.
+
+## Requirements
+
+- Android 11 (API 30) or newer on the phone that runs the app.
+- A USB OTG cable, and the target phone in fastboot mode.
+- The "All files access" permission, so the app can find `.img` files.
+
+## Download
+
+Get the APK from the [Releases](https://github.com/Skyimg969/Skypin-Img/releases) page. The current release is a debug build, so Android may ask you to allow installs from this source.
 
 ## Status
 
-Work in progress. These parts of the FLASH FILE IMG flow are in place:
+Work in progress. These parts work now:
 
-- The partition menu, with the slot options: switch to slot a, switch to slot b, and check the current slot.
-- The app asks for "All files access" first, then lists the `.img` files the same way Sky Flasher does.
-- A confirmation popup before any flash starts.
-- The device steps: find a phone in fastboot mode over USB OTG, ask for USB permission, then run `set_active`, `getvar current-slot`, `reboot`, and `reboot-bootloader`.
-- A log of the fastboot output, and the menu after a flash.
+- Partition menu with slot options: switch to slot a, switch to slot b, and check the current slot.
+- File list of `.img` files, found the same way as in Sky Flasher.
+- Confirmation popup before any flash starts.
+- Log of the fastboot output, and the menu after a flash.
 
 Not done yet: files larger than the phone's download limit are not split.
 
-## Open in Android Studio
+## Build from source
 
-1. Open the project folder, the one that contains `settings.gradle.kts`, in Android Studio.
-2. Wait for Gradle sync to finish. The project uses JDK 17.
-3. Run the `app` configuration on a phone with Android 11 (API 30) or newer.
+Requires JDK 17.
+
+- In Android Studio: open the project folder (the one that contains `settings.gradle.kts`), wait for Gradle sync, then run the `app` configuration.
+- From a terminal: `gradle :app:assembleDebug`. The APK is written to `app/build/outputs/apk/debug/`.
