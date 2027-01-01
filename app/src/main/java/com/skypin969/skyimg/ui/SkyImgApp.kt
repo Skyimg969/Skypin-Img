@@ -427,7 +427,7 @@ private fun FilesScreen(
     val imageFiles = remember { findImages(sharedStorageRoot()) }
     Column(modifier = modifier.fillMaxSize()) {
         ScreenBody {
-            ScreenTitle(title = "Choose file", subtitle = "Files in the Download folder.")
+            ScreenTitle(title = "Choose file", subtitle = "Files in your phone storage.")
             if (imageFiles.isEmpty()) {
                 EmptyFilesPanel()
             } else {
