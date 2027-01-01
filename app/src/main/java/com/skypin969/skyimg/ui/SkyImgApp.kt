@@ -435,6 +435,7 @@ private fun FilesScreen(
                     imageFiles.forEachIndexed { index, file ->
                         MenuRow(
                             name = file.name,
+                            description = file.folder,
                             meta = formatSize(file.sizeBytes),
                             showDivider = index > 0,
                             chevron = false
@@ -978,13 +979,13 @@ private fun NavyButton(text: String, onClick: () -> Unit, modifier: Modifier = M
     }
 }
 
-/** Back button pinned at the bottom of every screen, as in the mockup. */
+/** Back button at the bottom of every screen, as wide as the content above it (18 dp from each edge). */
 @Composable
 private fun BackButton(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 14.dp)
+            .padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 14.dp)
     ) {
         NavyButton(text = "Back", onClick = onClick, modifier = Modifier.fillMaxWidth())
     }
